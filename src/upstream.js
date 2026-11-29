@@ -215,12 +215,13 @@ export function isTranscriber(model) {
  * [audio]: { data (base64), format }. Nothing said comes back as "-", the way the app asks a chat model to say it.
  * Returns what chat() returns.
  */
-export async function transcribe({ baseUrl, key, headers = {}, model, audio, timeoutMs = 90_000, fetcher = fetch }) {
+export async function transcribe({ baseUrl, key, headers = {}, model, audio, prompt, timeoutMs = 90_000, fetcher = fetch }) {
   const format = /^[a-z0-9]{2,5}$/i.test(String(audio?.format ?? '')) ? String(audio.format).toLowerCase() : 'wav';
   const form = new FormData();
   form.append('file', new Blob([Buffer.from(String(audio?.data ?? ''), 'base64')], { type: `audio/${format}` }), `audio.${format}`);
   form.append('model', model);
   form.append('response_format', 'json');
+  if (typeof prompt === 'string' && prompt) form.append('prompt', prompt);
   const send = (url) => fetcher(url, { method: 'POST', headers: { Accept: 'application/json', ...authOf(baseUrl, key), ...headers }, body: form, signal: AbortSignal.timeout(timeoutMs) });
   let res;
   let raw;

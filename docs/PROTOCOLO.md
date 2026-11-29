@@ -68,7 +68,8 @@ POST
 ```
 
 Corpo: `messages` e, se quiser, `response_format`, `reasoning_effort` (ou `reasoning.effort`),
-`temperature`, `top_p`, `seed`, `stop`, `max_tokens`. O resto é descartado (`model`, `tools`,
+`temperature`, `top_p`, `seed`, `stop`, `max_tokens`; no `hear`, `prompt` (até 200 caracteres: o que pode
+ser dito, ex. `"Novelo."`, que vai pro modelo de transcrição como dica). O resto é descartado (`model`, `tools`,
 `plugins`, `stream`…). Cada pedido aceita só o seu tipo de conteúdo:
 
 ```jsonc
