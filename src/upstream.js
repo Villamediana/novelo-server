@@ -47,6 +47,15 @@ function textOf(message) {
 }
 
 /** Azure (AI Foundry, Azure OpenAI): its address and its way of taking the key differ from the rest. */
+/** OpenAI's own API. */
+export function isOpenAI(baseUrl) {
+  try {
+    return new URL(baseUrl).hostname === 'api.openai.com';
+  } catch {
+    return false;
+  }
+}
+
 export function isAzure(baseUrl) {
   try {
     return /\.(openai\.azure\.com|services\.ai\.azure\.com|cognitiveservices\.azure\.com)$/i.test(new URL(baseUrl).hostname);
@@ -78,11 +87,19 @@ function adapt(body, rules) {
   return out;
 }
 
-/** "Unsupported parameter: 'max_tokens' … Use 'max_completion_tokens' instead." → what to change, or null. */
+/**
+ * "Unsupported parameter: 'max_tokens' … Use 'max_completion_tokens' instead." → what to change, or null. Also the
+ * other ways APIs say a field isn't theirs ("Unknown parameter: 'x'", Azure's "Unrecognized request argument
+ * supplied: x", "Invalid value for 'x'"): that one goes, and the rest of the request stays.
+ */
 export function lessonOf(message) {
-  const m = /unsupported (?:parameter|value)\W+'([a-z_]+)'/i.exec(String(message));
+  const text = String(message);
+  const m = /unsupported (?:parameter|value)\W+'([a-z_]+)'/i.exec(text)
+    ?? /unknown parameter\W+'([a-z_]+)'/i.exec(text)
+    ?? /unrecognized request arguments? supplied\W+([a-z_]+)/i.exec(text)
+    ?? /invalid value for '([a-z_]+)'/i.exec(text);
   if (!m) return null;
-  return { param: m[1], instead: /use '([a-z_]+)' instead/i.exec(String(message))?.[1] ?? null };
+  return { param: m[1], instead: /use '([a-z_]+)' instead/i.exec(text)?.[1] ?? null };
 }
 
 /**
@@ -97,7 +114,7 @@ export async function chat({ baseUrl, key, headers = {}, body, timeoutMs = 90_00
     try {
       return await chatOnce({ baseUrl, key, headers, body: payload, timeoutMs, fetcher });
     } catch (e) {
-      const lesson = tries < 3 && e instanceof UpstreamError && e.status === 400 ? lessonOf(e.message) : null;
+      const lesson = tries < 4 && e instanceof UpstreamError && e.status === 400 ? lessonOf(e.message) : null;
       if (!lesson || !(lesson.param in payload)) throw e;
       const rules = learned.get(where) ?? { rename: new Map(), drop: new Set() };
       if (lesson.instead) rules.rename.set(lesson.param, lesson.instead);

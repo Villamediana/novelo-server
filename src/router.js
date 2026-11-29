@@ -2,7 +2,7 @@
 // or failing, that model steps aside and the request goes on to the next, and back when they
 // return — until an answer comes or the job's waiting time ends. When every model configured is
 // out (or the money for the day is), the free ones are tried, if the job allows it.
-import { chat, transcribe, isTranscriber, UpstreamError } from './upstream.js';
+import { chat, transcribe, isTranscriber, isAzure, isOpenAI, UpstreamError } from './upstream.js';
 import { Dispatcher, Lane } from './lanes.js';
 import { FreePool, REST } from './free.js';
 import { event } from './db.js';
@@ -162,11 +162,30 @@ export class Router {
     // instructions (the same for every phone) are already in the cache. Without it each request, its own words
     // after the instructions, looks like a new conversation and may land where nothing is cached.
     const sticky = isOpenRouter(provider.base_url) ? { session_id: `novelo-${route.job}` } : {};
+    // OpenAI and Azure: one cache key per job does the same (requests that start alike go where that start is
+    // cached), and the cache is asked to last a day — by default it lasts minutes, and a phone asks a few times a
+    // day, so most requests found it cold (17% of the input cached in a week). An API that doesn't take either
+    // field says so and the field is left out from then on (upstream.js › lessonOf).
+    const where = `${provider.base_url}|${route.model}`;
+    this.noCacheFields ??= new Set();
+    const cache = (isAzure(provider.base_url) || isOpenAI(provider.base_url)) && !this.noCacheFields.has(where)
+      ? { prompt_cache_key: `novelo-${route.job}`, prompt_cache_retention: '24h' } : {};
     // The transcription hint is for transcription models; a chat model gets none (its API would refuse the field).
     const { prompt: _hint, ...chatBody } = body;
-    const full = merge(merge({ ...chatBody, model: route.model, stream: false, ...sticky }, provider.extra), route.extra);
+    const full = merge(merge({ ...chatBody, model: route.model, stream: false, ...sticky, ...cache }, provider.extra), route.extra);
     full.messages = markCache(provider.base_url, route.model, full.messages);
-    const r = await chat({ baseUrl: provider.base_url, key: this.keyOf(provider), headers: provider.headers, body: full, timeoutMs, fetcher: this.fetcher });
+    const send = (b) => chat({ baseUrl: provider.base_url, key: this.keyOf(provider), headers: provider.headers, body: b, timeoutMs, fetcher: this.fetcher });
+    let r;
+    try {
+      r = await send(full);
+    } catch (e) {
+      // A refusal said some other way: once more without the cache fields, and never again to this model — the
+      // cache is a saving, never a reason for a request to fail.
+      if (!('prompt_cache_key' in cache) || !(e instanceof UpstreamError) || e.status !== 400) throw e;
+      this.noCacheFields.add(where);
+      const { prompt_cache_key: _k, prompt_cache_retention: _r, ...plain } = full;
+      r = await send(plain);
+    }
     return { ...r, cost: costOf(route, r) };
   }
 
