@@ -6,7 +6,7 @@ import { event } from './src/db.js';
 
 const app = build();
 app.revocations.start();
-const servers = [listen((q, s) => app.api.handle(q, s), app.config.get('HOST', '127.0.0.1'), app.config.int('PORT', 8787), 'api')];
+const servers = [listen((q, s) => app.api.handle(q, s), app.config.get('HOST', '127.0.0.1'), app.config.int('PORT', 8787), 'api', (q, sock, head) => app.live.upgrade(q, sock, head))];
 if (app.config.has('ADMIN_PASSWORD')) {
   servers.push(listen((q, s) => app.admin.handle(q, s), app.config.get('ADMIN_HOST', '127.0.0.1'), app.config.int('ADMIN_PORT', 8788), 'painel'));
 } else {
@@ -21,9 +21,11 @@ const stop = () => {
   console.log('parando…');
   // No new requests; the ones going on get a moment to end.
   servers.forEach((s) => s.close());
+  // A conversation going on is ended nicely (GPT-Live gives its last count), not cut.
+  app.live.stop();
   const until = Date.now() + 20_000;
   const wait = setInterval(() => {
-    if (app.api.open > 0 && Date.now() < until) return;
+    if ((app.api.open > 0 || app.live.sessions.size > 0) && Date.now() < until) return;
     clearInterval(wait);
     servers.forEach((s) => s.closeAllConnections());
     app.close();

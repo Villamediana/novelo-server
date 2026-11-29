@@ -14,8 +14,9 @@ import { AutoBudget } from './budget.js';
 import { Sync } from './sync.js';
 import { Social } from './social.js';
 import { WebPages } from './web.js';
+import { Live } from './live.js';
 
-export function build({ config = new Config(), dataDir = config.dataDir, fetcher = fetch, now = Date.now, roots = googleRoots(), heartbeatMs } = {}) {
+export function build({ config = new Config(), dataDir = config.dataDir, fetcher = fetch, now = Date.now, roots = googleRoots(), heartbeatMs, connect } = {}) {
   const db = openDb(dataDir);
   const settings = new Settings(db);
   const secret = config.serverSecret();
@@ -29,8 +30,9 @@ export function build({ config = new Config(), dataDir = config.dataDir, fetcher
   const social = new Social({ db, config, now });
   const web = new WebPages({ config });
   const api = new Api({ config, settings, devices, limits, router, telemetry, plans, sync, social, web, now, heartbeatMs });
+  const live = new Live({ config, settings, devices, limits, router, telemetry, plans, now, connect });
   const budget = new AutoBudget({ db, settings, fetcher, now });
-  const admin = new Admin({ db, config, settings, devices, limits, router, telemetry, plans, budget, secret, fetcher, now });
+  const admin = new Admin({ db, config, settings, devices, limits, router, telemetry, plans, budget, secret, fetcher, now, live });
   budget.apply();
   budget.refreshRate();
 
@@ -62,17 +64,20 @@ export function build({ config = new Config(), dataDir = config.dataDir, fetcher
 
   const close = () => {
     timers.forEach(clearInterval);
+    live.stop();
     api.stop();
     router.stop();
     revocations.stop();
     flush();
     db.close();
   };
-  return { db, config, settings, devices, limits, telemetry, router, api, admin, plans, budget, revocations, sync, social, web, flush, close };
+  return { db, config, settings, devices, limits, telemetry, router, api, admin, plans, budget, revocations, sync, social, web, live, flush, close };
 }
 
-export function listen(handler, host, port, name) {
+export function listen(handler, host, port, name, upgrade = null) {
   const server = http.createServer((req, res) => handler(req, res));
+  // Only the API's port takes WebSockets ("ao vivo"); elsewhere an upgrade is just dropped.
+  server.on('upgrade', (req, socket, head) => (upgrade ? upgrade(req, socket, head) : socket.destroy()));
   // A body has two minutes to arrive; an answer may take as long as the queue lets it.
   server.requestTimeout = 120_000;
   server.headersTimeout = 20_000;

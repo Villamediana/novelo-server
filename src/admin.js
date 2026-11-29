@@ -8,6 +8,7 @@ import { Config, ROOT } from './config.js';
 import { DEFAULTS, event } from './db.js';
 import { chat, listModels, isAzure, isTranscriber, transcribe } from './upstream.js';
 import { costOf, merge } from './router.js';
+import { testLive, liveCost } from './live.js';
 
 const SESSION = 12 * 3600_000;
 const COOKIE = 'novelo_admin';
@@ -64,8 +65,8 @@ function silence() {
 }
 
 export class Admin {
-  constructor({ db, config, settings, devices, limits, router, telemetry, plans, budget, secret, fetcher = fetch, now = Date.now }) {
-    Object.assign(this, { db, config, settings, devices, limits, router, telemetry, plans, budget, secret, fetcher, now });
+  constructor({ db, config, settings, devices, limits, router, telemetry, plans, budget, secret, fetcher = fetch, now = Date.now, live = null }) {
+    Object.assign(this, { db, config, settings, devices, limits, router, telemetry, plans, budget, secret, fetcher, now, live });
     this.trust = config.get('TRUST_PROXY', 'none');
     this.httpsOnly = config.get('REQUIRE_HTTPS', '1') !== '0';
     this.fails = new Map();
@@ -218,7 +219,7 @@ export class Admin {
       key_tail: p.key_env && this.config.has(p.key_env) ? this.config.get(p.key_env).slice(-4) : '',
       routes: this.db.prepare('SELECT COUNT(*) n FROM routes WHERE provider_id = ?').get(p.id).n,
     }));
-    const routes = this.db.prepare('SELECT * FROM routes ORDER BY job, position, id').all().map((r) => ({ ...r, live: live.lanes[r.id] ?? null }));
+    const routes = this.db.prepare('SELECT * FROM routes ORDER BY job, position, id').all().map((r) => ({ ...r, live: live.lanes[r.id] ?? null, ...(r.job === 'live' ? { sessions: this.live?.running(r.id) ?? 0 } : {}) }));
     return {
       settings: this.settings.all(),
       providers,
@@ -252,12 +253,13 @@ export class Admin {
         // Everything that answers in text, with what it takes and can do; whoever chooses decides. Those that fit
         // this request come first; an API that doesn't say what goes in (Azure) has fits = null.
         // Transcription models only hear (the server sends them the recording by their own door).
-        .filter((m) => m.output.includes('text') && (m.kind !== 'transcribe' || jobKey === 'hear'))
+        // "Ao vivo" takes only the voice models that talk back; they never go anywhere else.
+        .filter((m) => (jobKey === 'live' ? m.kind === 'live' : m.kind !== 'live' && m.output.includes('text') && (m.kind !== 'transcribe' || jobKey === 'hear')))
         .map((m) => ({
           id: m.id, name: m.name, price_in: m.priceIn, price_out: m.priceOut, price_cached: m.priceCached ?? 0, priced: m.priced, context: m.context,
           variable: Boolean(m.variable), ref: m.ref ?? '',
           input: m.anyInput ? null : m.input, params: m.params, lifecycle: m.lifecycle ?? '', kind: m.kind ?? 'chat',
-          fits: m.kind === 'transcribe' ? true : m.anyInput ? null : needs.every((n) => m.input.includes(n)),
+          fits: m.kind === 'transcribe' || m.kind === 'live' ? true : m.anyInput ? null : needs.every((n) => m.input.includes(n)),
         }))
         .sort((a, b) => rank(a.fits) - rank(b.fits) || a.id.localeCompare(b.id)),
     };
@@ -494,6 +496,11 @@ export class Admin {
     need(r && p, 'Modelo desconhecido.');
     need(this.router.keyOf(p), `Falta a chave de ${p.name}.`);
     const t0 = this.now();
+    // A voice model: a session opened and closed at once (a second or two, at its price per minute).
+    if (r.job === 'live') {
+      const out = await testLive({ route: r, provider: p, key: this.router.keyOf(p), connect: this.live?.connect });
+      return { ...out, ms: this.now() - t0, cost: liveCost(r, out.seconds ?? 0) };
+    }
     try {
       const body = merge(merge({ model: r.model, stream: false, max_tokens: 2000, messages: [{ role: 'user', content: 'Responda só com a palavra: ok' }] }, p.extra), r.extra);
       // A transcription model is tried with half a second of silence (it should hear nothing: "-").

@@ -182,7 +182,8 @@ export class Api {
   async ask(req, res, path, jobKey, web = null, pre = null) {
     if (this.settings.get('paused')) throw new HttpError(503, 'paused', 'Em manutenção.', { retry_after: 300 });
     const job = this.router.jobs.get(jobKey);
-    if (!job || !job.enabled) throw new HttpError(404, 'not_found', 'Pedido desconhecido.');
+    // "Ao vivo" is a conversation (a WebSocket at /v1/live), never a request here.
+    if (!job || !job.enabled || jobKey === 'live') throw new HttpError(404, 'not_found', 'Pedido desconhecido.');
     if (web) {
       // A computer linked to a phone asks in the phone's name: its plan, its limits.
       const owner = this.devices.load(web.device);

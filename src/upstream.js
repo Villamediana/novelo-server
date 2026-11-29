@@ -56,7 +56,7 @@ export function isAzure(baseUrl) {
 }
 
 /** Azure takes the key in `api-key`; everyone else as a bearer token. No key, no header. */
-function authOf(baseUrl, key) {
+export function authOf(baseUrl, key) {
   if (!key) return {};
   return isAzure(baseUrl) ? { 'api-key': key } : { Authorization: `Bearer ${key}` };
 }
@@ -177,8 +177,12 @@ async function azureDeployments({ baseUrl, key, headers, fetcher }) {
     return e ? e.capabilities?.chat_completion === true : true;
   };
   return (Array.isArray(deployed?.data) ? deployed.data : [])
-    .filter((d) => d && typeof d.id === 'string' && (d.status ?? 'succeeded') === 'succeeded' && (chats(d.model ?? d.id) || isTranscriber(d.model ?? d.id)))
-    .map((d) => ({
+    .filter((d) => d && typeof d.id === 'string' && (d.status ?? 'succeeded') === 'succeeded' && (chats(d.model ?? d.id) || isTranscriber(d.model ?? d.id) || isLive(d.model ?? d.id)))
+    .map((d) => (isLive(d.model ?? d.id) ? {
+      kind: 'live', lifecycle: String(entry(d.model ?? d.id)?.lifecycle_status ?? ''), id: d.id, base: String(d.model ?? d.id),
+      name: d.model && d.model !== d.id ? `${d.id} (${d.model})` : d.id, created: Number(d.created_at) || 0, context: 0,
+      input: ['audio'], output: ['audio'], anyInput: false, priceIn: 0, priceOut: 0, priced: false, params: [],
+    } : {
       kind: isTranscriber(d.model ?? d.id) ? 'transcribe' : 'chat',
       lifecycle: String(entry(d.model ?? d.id)?.lifecycle_status ?? ''),
       id: d.id,
@@ -194,6 +198,11 @@ async function azureDeployments({ baseUrl, key, headers, fetcher }) {
       priced: false,
       params: [],
     }));
+}
+
+/** A voice model that talks back (GPT-Live, realtime): only for "ao vivo", never a chat. Known by its name. */
+export function isLive(model) {
+  return !isTranscriber(model) && /(^|[-_/])(live|realtime)([-_.]|$)/i.test(String(model));
 }
 
 /** A transcription model (audio in, its words out, by /audio/transcriptions, not by chat): known by its name. */

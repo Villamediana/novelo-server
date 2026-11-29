@@ -10,9 +10,10 @@ import { build } from '../src/app.js';
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function listen(handler) {
+function listen(handler, upgrade = null) {
   return new Promise((resolve) => {
     const server = http.createServer(handler);
+    if (upgrade) server.on('upgrade', upgrade);
     server.listen(0, '127.0.0.1', () => resolve({ server, url: `http://127.0.0.1:${server.address().port}` }));
   });
 }
@@ -44,15 +45,15 @@ export async function fakeUpstream(script) {
 }
 
 /** The server, with its API (and the panel) listening on free ports. */
-export async function startServer({ upstream, heartbeatMs, password = 'senha-de-teste', env = '' } = {}) {
+export async function startServer({ upstream, heartbeatMs, password = 'senha-de-teste', env = '', connect } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'novelo-server-'));
   const envFile = path.join(dir, '.env');
   fs.writeFileSync(envFile, `ADMIN_PASSWORD=${password}\nOPENROUTER_API_KEY=sk-test-1234\n${env}`);
   const config = new Config(envFile, {});
-  const app = build({ config, dataDir: path.join(dir, 'data'), heartbeatMs, roots: [] });
+  const app = build({ config, dataDir: path.join(dir, 'data'), heartbeatMs, roots: [], connect });
   if (upstream) app.db.prepare('UPDATE providers SET base_url = ? WHERE id = 1').run(upstream.url);
   app.router.reload();
-  const api = await listen((q, s) => app.api.handle(q, s));
+  const api = await listen((q, s) => app.api.handle(q, s), (q, sock, head) => app.live.upgrade(q, sock, head));
   const admin = await listen((q, s) => app.admin.handle(q, s));
   return {
     app, dir, envFile, url: api.url, adminUrl: admin.url, password,

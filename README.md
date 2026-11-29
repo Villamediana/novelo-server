@@ -48,6 +48,7 @@ escreve em `data/`: o servidor (e o painel, ao guardar uma chave) escreve no arq
 | `src/api.js` | registro, pedidos, pedido repetido responde uma vez só, espera longa |
 | `src/devices.js` · `src/attest.js` · `src/der.js` | chave do aparelho, assinatura, atestado do Android |
 | `src/router.js` · `src/lanes.js` | fila, retentativa, troca de modelo |
+| `src/live.js` · `src/ws.js` | "ao vivo": a conversa por voz com o GPT-Live (WebSocket feito à mão), contada por segundo |
 | `src/free.js` | rodízio dos modelos grátis |
 | `src/limits.js` | limites por aparelho e teto de gasto |
 | `src/plans.js` | teste e Novelo+ |

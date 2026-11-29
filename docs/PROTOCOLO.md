@@ -163,3 +163,44 @@ Prazos: o que é ligado a um aparelho (cada pedido, a contagem de cada dia) some
 configurados no painel (padrão 30); ficam só totais por hora, sem aparelho. O registro de um
 aparelho é apagado no painel (Aparelhos › Apagar) quando a pessoa pede; o app mostra o código do
 aparelho em Ajustes, embaixo da versão, pra ela informar.
+
+## 8. Ao vivo (comando de voz, GPT-Live)
+
+O celular ouve a palavra "Novelo" sozinho (nada sai dele antes disso). Ouviu, abre uma conversa com o
+GPT-Live **pelo servidor**: a chave fica aqui, cada segundo é contado e custeado pelo preço por minuto do
+modelo (painel › Inteligência › Ao vivo), e o servidor encerra o que passa do limite. O GPT-Live cuida da
+voz (diz "Oi", ouve, sabe quando ela terminou) e **delega** o pedido ao app, que faz pelo caminho normal
+(`/v1/ask/think`) e devolve o resultado pra ele dizer.
+
+`GET /v1/live` com `Upgrade: websocket`, assinado como um pedido sem corpo (o texto assinado tem `GET`,
+`/v1/live` e o sha256 de nada). Recusa antes de abrir é uma resposta HTTP comum, com o JSON de erro de
+sempre (`401 unknown_device`/`stale_time`, `402 plan`, `429 quota`/`rate_limited`, `503 busy`/`budget`/
+`paused`/`not_configured`, `404` com ao vivo desligado).
+
+Aberto: o áudio vai em **frames binários** (PCM16 mono, little-endian, sem base64, nos dois sentidos); o
+resto em JSON.
+
+| Quem | Mensagem | O quê |
+|---|---|---|
+| celular | `{"type":"start","instructions":"…","voice":"marin","rate":16000}` | a primeira; instruções de 1 a 8000 caracteres; 16000 ou 24000 Hz |
+| servidor | `{"type":"novelo.ready","session":"…","max_s":150}` | o GPT-Live atendeu; a partir daqui o celular manda o microfone sem parar |
+| celular | binário | o microfone (até 1 s por frame) |
+| servidor | binário | a voz dele |
+| servidor | `session.input_transcript.delta`, `session.output_transcript.delta`, `session.delegation.created`, `session.*.appended`, `session.usage.updated`, `error` | do GPT-Live, sem o registro da sessão |
+| celular | `session.commentary.append` / `session.thinking.append` / `session.instructions.append` `{delegation_id, content}` | o resultado de uma delegação (o que ele deve dizer), contexto quieto, ou uma instrução (o "Oi") |
+| celular | `session.input_audio.mute` / `unmute`, `session.close` | |
+| servidor | `{"type":"novelo.ending","reason":"max"\|"idle"\|"replaced"\|"stopping"}` | o servidor está encerrando |
+| servidor | `{"type":"session.closed","reason":"…","usage":{"seconds":12.5}}` | fim, com os segundos cobrados |
+| servidor | `{"type":"novelo.error","code":"…","message":"…"}` | não deu pra abrir o GPT-Live |
+
+O que o servidor garante:
+
+- O modelo é o da rota (o celular não escolhe); a delegação é sempre do cliente (o app faz o trabalho).
+- Uma conversa por aparelho: outra do mesmo aparelho encerra a anterior (`replaced`).
+- Duração máxima = "Duração máxima de uma conversa" do pedido Ao vivo (`wait_s`, padrão 150 s); celular
+  calado no socket por 15 s encerra (`idle`).
+- Conta como os outros pedidos: conversas por minuto e por dia por aparelho, o teto em dólar do aparelho e
+  o geral. Uma conversa que não chegou a abrir não conta.
+- O custo é `segundos / 60 × preço por minuto`, com os segundos do próprio GPT-Live (`session.closed`); se a
+  conexão cair sem eles, o tempo aberto. Vai pra telemetria (pedido `live`, `total_ms` = duração) e pro
+  painel: Início (o bloco Ao vivo, em conversas) e Mais números (minutos, custo, duração média).
