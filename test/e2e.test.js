@@ -526,6 +526,10 @@ test('a parameter the model doesn\'t take is renamed or left out as the API says
   assert.deepEqual(lessonOf("Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead."), { param: 'max_tokens', instead: 'max_completion_tokens' });
   assert.deepEqual(lessonOf("Unsupported value: 'temperature' does not support 0.2 with this model."), { param: 'temperature', instead: null });
   assert.equal(lessonOf('outra coisa'), null);
+  // The other ways an API says a field isn't its own: that field goes.
+  assert.deepEqual(lessonOf("Unknown parameter: 'prompt_cache_retention'."), { param: 'prompt_cache_retention', instead: null });
+  assert.deepEqual(lessonOf('Unrecognized request argument supplied: prompt_cache_key'), { param: 'prompt_cache_key', instead: null });
+  assert.deepEqual(lessonOf("Invalid value for 'prompt_cache_retention': '24h' is not supported."), { param: 'prompt_cache_retention', instead: null });
   const sent = [];
   const fetcher = async (url, init) => {
     const b = JSON.parse(init.body);
@@ -652,6 +656,50 @@ test('through OpenRouter each job is one session (the same provider keeps the in
     server.app.telemetry.flush();
     const costs = server.app.db.prepare("SELECT cost FROM requests WHERE job = 'think' ORDER BY id").all().map((r) => r.cost);
     assert.deepEqual(costs, [(1000 * 1 + 100 * 5) / 1e6, (200 * 1 + 800 * 0.1 + 100 * 5) / 1e6]);
+  } finally {
+    await server.close();
+  }
+});
+
+test('on Azure each job keeps one cache key and asks the cache to last a day; a model that refuses the fields loses them, not the request', async () => {
+  const server = await startServer();
+  try {
+    server.app.db.prepare("UPDATE providers SET base_url = 'https://r.openai.azure.com/openai/v1' WHERE id = 1").run();
+    const sent = [];
+    server.app.router.fetcher = async (url, init) => {
+      const b = JSON.parse(init.body);
+      sent.push(b);
+      if ('prompt_cache_retention' in b) return new Response(JSON.stringify({ error: { message: 'Unrecognized request argument supplied: prompt_cache_retention' } }), { status: 400 });
+      return new Response(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'ok' } }], usage: { prompt_tokens: 1000, completion_tokens: 10, prompt_tokens_details: { cached_tokens: 900 } } }), { status: 200 });
+    };
+    server.route('think', 'luna-cache');
+    const phone = new Phone(server.url);
+    await phone.register();
+    const body = { messages: [{ role: 'system', content: 'instruções fixas' }, { role: 'user', content: 'oi' }] };
+    assert.equal((await phone.ask('think', body)).status, 200);
+    assert.equal(sent[0].prompt_cache_key, 'novelo-think');
+    assert.equal(sent[0].prompt_cache_retention, '24h');
+    assert.equal(sent.length, 2);
+    assert.equal(sent[1].prompt_cache_key, 'novelo-think');
+    assert.equal('prompt_cache_retention' in sent[1], false);
+    // Remembered: the next one goes right the first time.
+    assert.equal((await phone.ask('think', body)).status, 200);
+    assert.equal(sent.length, 3);
+    assert.equal('prompt_cache_retention' in sent[2], false);
+    // Refused in words no lesson reads: once more without the cache fields, and not sent to that model again.
+    server.app.router.fetcher = async (url, init) => {
+      const b = JSON.parse(init.body);
+      sent.push(b);
+      if ('prompt_cache_key' in b) return new Response(JSON.stringify({ error: { message: 'Extra inputs are not permitted' } }), { status: 400 });
+      return new Response(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'ok' } }] }), { status: 200 });
+    };
+    server.route('see', 'luna-sem-cache');
+    assert.equal((await phone.ask('see', body)).status, 200);
+    assert.equal(sent.length, 5);
+    assert.equal('prompt_cache_key' in sent[4], false);
+    assert.equal((await phone.ask('see', body)).status, 200);
+    assert.equal(sent.length, 6);
+    assert.equal('prompt_cache_key' in sent[5], false);
   } finally {
     await server.close();
   }
