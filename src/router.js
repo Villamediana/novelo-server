@@ -155,14 +155,16 @@ export class Router {
     if (isTranscriber(route.model)) {
       const audio = audioOf(body);
       if (!audio) throw new UpstreamError('refused', 400, 'modelo de transcrição: o pedido não tem áudio');
-      const r = await transcribe({ baseUrl: provider.base_url, key: this.keyOf(provider), headers: provider.headers, model: route.model, audio, timeoutMs, fetcher: this.fetcher });
+      const r = await transcribe({ baseUrl: provider.base_url, key: this.keyOf(provider), headers: provider.headers, model: route.model, audio, prompt: body.prompt, timeoutMs, fetcher: this.fetcher });
       return { ...r, cost: costOf(route, r) };
     }
     // OpenRouter: every request of a job in one session, so it keeps sending them to the same provider, where the
     // instructions (the same for every phone) are already in the cache. Without it each request, its own words
     // after the instructions, looks like a new conversation and may land where nothing is cached.
     const sticky = isOpenRouter(provider.base_url) ? { session_id: `novelo-${route.job}` } : {};
-    const full = merge(merge({ ...body, model: route.model, stream: false, ...sticky }, provider.extra), route.extra);
+    // The transcription hint is for transcription models; a chat model gets none (its API would refuse the field).
+    const { prompt: _hint, ...chatBody } = body;
+    const full = merge(merge({ ...chatBody, model: route.model, stream: false, ...sticky }, provider.extra), route.extra);
     full.messages = markCache(provider.base_url, route.model, full.messages);
     const r = await chat({ baseUrl: provider.base_url, key: this.keyOf(provider), headers: provider.headers, body: full, timeoutMs, fetcher: this.fetcher });
     return { ...r, cost: costOf(route, r) };

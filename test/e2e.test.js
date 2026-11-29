@@ -656,3 +656,42 @@ test('through OpenRouter each job is one session (the same provider keeps the in
     await server.close();
   }
 });
+
+test('a hint of what may be said reaches a transcription model (the voice command checks "Novelo"); a chat model never gets the field', async () => {
+  const forms = [];
+  const upstream = await fakeUpstream((json) => ({ text: 'ok' }));
+  const server = await startServer({ upstream });
+  try {
+    // The transcription model: a fetcher of its own that keeps each form.
+    const http = (await import('node:http')).default;
+    const tr = http.createServer((req, res) => {
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', async () => {
+        const form = await new Response(Buffer.concat(chunks), { headers: { 'content-type': req.headers['content-type'] } }).formData();
+        forms.push({ prompt: form.get('prompt'), model: form.get('model') });
+        res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ text: 'Novelo.' }));
+      });
+    });
+    await new Promise((r) => tr.listen(0, '127.0.0.1', r));
+    const pid = server.app.db.prepare("INSERT INTO providers(name,base_url,key_env) VALUES('T',?, 'OPENROUTER_API_KEY')").run(`http://127.0.0.1:${tr.address().port}/v1`).lastInsertRowid;
+    server.route('hear', 'gpt-4o-mini-transcribe', { provider_id: pid });
+    server.route('think', 'm');
+    const phone = new Phone(server.url);
+    await phone.register();
+    const audio = { messages: [{ role: 'system', content: 'Transcribe…' }, { role: 'user', content: [{ type: 'input_audio', input_audio: { data: Buffer.from('RIFF0000').toString('base64'), format: 'wav' } }] }] };
+    const r = await phone.ask('hear', { ...audio, prompt: 'Novelo.' });
+    assert.equal(r.json.choices[0].message.content, 'Novelo.');
+    assert.deepEqual(forms.at(-1), { prompt: 'Novelo.', model: 'gpt-4o-mini-transcribe' });
+    // Without a hint: none sent.
+    await phone.ask('hear', audio);
+    assert.equal(forms.at(-1).prompt, null);
+    // A chat request never carries it (and "think" doesn't take it at all).
+    await phone.ask('think', { messages: [{ role: 'user', content: 'oi' }], prompt: 'x' });
+    assert.equal(upstream.calls.at(-1).json.prompt, undefined);
+    tr.close();
+  } finally {
+    await server.close();
+    await upstream.close();
+  }
+});

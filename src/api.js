@@ -57,6 +57,8 @@ export function prepare(job, body) {
   if (Number.isInteger(body.seed)) out.seed = body.seed;
   if (typeof body.stop === 'string') out.stop = body.stop.slice(0, 64);
   else if (Array.isArray(body.stop)) out.stop = body.stop.filter((s) => typeof s === 'string').slice(0, 4).map((s) => s.slice(0, 64));
+  // A recording's words may come with a hint of what may be said (a name: "Novelo"), for a transcription model.
+  if (accepts.has('audio') && typeof body.prompt === 'string' && body.prompt.trim()) out.prompt = body.prompt.trim().slice(0, 200);
   const asked = Number(body.max_tokens ?? body.max_completion_tokens);
   out.max_tokens = Number.isFinite(asked) && asked > 0 ? Math.min(Math.floor(asked), job.max_output_tokens) : job.max_output_tokens;
   return out;
