@@ -82,17 +82,17 @@ test('the health check says whether each job can answer, and nothing more', asyn
     const health = async () => (await fetch(`${server.url}/health`)).json();
     // A fresh server: the key is there (the free models), no model of its own.
     let h = await health();
-    assert.deepEqual(h.ready, { hear: false, see: false, think: true });
+    assert.deepEqual(h.ready, { hear: false, see: false, think: true, live: false });
     assert.equal(h.paused, 0);
     server.job('think', { free_fallback: 0 });
-    assert.deepEqual((await health()).ready, { hear: false, see: false, think: false });
+    assert.deepEqual((await health()).ready, { hear: false, see: false, think: false, live: false });
     for (const job of ['hear', 'see', 'think']) server.route(job, `m-${job}`);
-    assert.deepEqual((await health()).ready, { hear: true, see: true, think: true });
+    assert.deepEqual((await health()).ready, { hear: true, see: true, think: true, live: false });
     // The key gone: nothing can answer.
     const call = await panel(server);
     await call('PUT', '/api/providers/1/key', { value: '' });
     h = await health();
-    assert.deepEqual(h.ready, { hear: false, see: false, think: false });
+    assert.deepEqual(h.ready, { hear: false, see: false, think: false, live: false });
     assert.equal(JSON.stringify(h).includes('m-think'), false);
     await call('PUT', '/api/settings', { paused: 1 });
     assert.equal((await health()).paused, 1);

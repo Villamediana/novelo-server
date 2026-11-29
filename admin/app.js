@@ -33,6 +33,7 @@ const ICON = {
   hear: '<path d="M8 15.5c-1.2-1.1-2-2.7-2-4.5a6 6 0 1 1 12 0c0 2.4-1.3 3.4-2.4 4.3-1 .8-1.6 1.5-1.6 2.7a2.5 2.5 0 0 1-4.6 1.4"/><path d="M9.5 11a2.5 2.5 0 0 1 5 0"/>',
   see: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',
   think: '<path d="M9.5 18h5M10.5 21h3"/><path d="M12 3a6 6 0 0 0-3.6 10.8c.6.5 1 1.2 1 2v.2h5.2v-.2c0-.8.4-1.5 1-2A6 6 0 0 0 12 3z"/>',
+  live: '<path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   play: '<path d="M8 5.5v13l10-6.5z"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
@@ -48,7 +49,9 @@ const icon = (name, cls = '') => `<svg class="ico ${cls}" viewBox="0 0 24 24" ar
 const VIEWS = [['inicio', 'Início'], ['inteligencia', 'Inteligência'], ['aparelhos', 'Aparelhos'], ['ajustes', 'Ajustes']];
 // The old addresses still open the right page.
 const OLD = { visao: 'inicio', modelos: 'inteligencia', apis: 'inteligencia', custos: 'ajustes', seguranca: 'ajustes' };
-const JOB_TEXT = { hear: 'Entende áudio', see: 'Entende imagens', think: 'Pensa e responde' };
+const JOB_TEXT = { hear: 'Entende áudio', see: 'Entende imagens', think: 'Pensa e responde', live: 'Conversa por voz (comando “Novelo”), cobrada por minuto' };
+/** "Ao vivo" counts conversations, the others requests. */
+const unit = (job, n) => (job === 'live' ? (n === 1 ? 'conversa' : 'conversas') : n === 1 ? 'pedido' : 'pedidos');
 
 const state = { view: location.hash.slice(1) || 'inicio', hours: 24, metric: 'requests', config: null, overview: null, devices: null, deviceQuery: { q: '', filter: 'all', sort: 'seen', offset: 0 }, tests: {}, apiTests: {}, timer: null };
 
@@ -181,7 +184,7 @@ function inicio() {
     const first = c.routes.find((r) => r.job === j.key && r.enabled);
     const ok = j.enabled && ready[j.key];
     const used = o.jobs.find((x) => x.job === j.key)?.requests ?? 0;
-    const foot = !j.enabled ? 'Desligado' : ok ? `${icon('check')} ${num(used)} ${used === 1 ? 'pedido' : 'pedidos'}` : 'Tocar pra escolher';
+    const foot = !j.enabled ? 'Desligado' : ok ? `${icon('check')} ${num(used)} ${unit(j.key, used)}` : 'Tocar pra escolher';
     return `<button class="tile rise ${ok ? 'ok' : 'todo'}" style="--i:${i + 1}" data-act="${first ? 'job' : 'route-new'}" data-job="${j.key}">
       <span class="tile-ico">${icon(j.key)}</span><b>${esc(j.label)}</b>
       <span class="tile-model">${first ? esc(shortModel(first.model)) : ok ? 'modelos grátis' : 'sem modelo'}</span>
@@ -215,11 +218,21 @@ function numbers(o) {
       <div class="kpi"><span>Sem resposta</span><div class="num">${pct(t.errors, t.requests)}</div><small>${num(t.retries)} novas tentativas</small></div>
       <div class="kpi"><span>Gasto do mês</span><div class="num">${usd(o.budget.month_usd)}</div><small>${o.budget.month_limit ? `de ${usd(o.budget.month_limit, 0)}` : 'sem teto'}</small></div>
       <div class="kpi"><span>Planos</span><div class="num">${compact(o.plans.plus)}</div><small>Novelo+ · ${num(o.plans.trial)} em teste · ${num(o.plans.ended)} encerrados</small></div>
+      ${liveKpi(o)}
     </div>
     <div class="card scroll">${o.models.length ? `<table><thead><tr><th>Pedido</th><th>Modelo</th><th class="r">Pedidos</th><th class="r">Sem resposta</th><th class="r" title="Da entrada, quanto o modelo já tinha em cache">Cache</th><th class="r">Custo</th><th class="r">Tempo</th></tr></thead><tbody>
       ${o.models.map((m) => `<tr><td>${esc(o.labels[m.job] ?? m.job)}</td><td><span class="mono">${esc(m.model)}</span></td><td class="r">${num(m.requests)}</td><td class="r">${pct(m.errors, m.requests)}</td><td class="r">${m.tokens_cached ? pct(m.tokens_cached, m.tokens_in) : '—'}</td><td class="r">${usd(m.cost)}</td><td class="r">${m.requests - m.errors ? secs(m.ms_sum / (m.requests - m.errors)) : '—'}</td></tr>`).join('')}
       </tbody></table>` : '<p class="empty">Nenhum pedido neste período.</p>'}</div>
     ${o.errors.length ? `<div class="card scroll"><table><tbody>${o.errors.map((e) => `<tr><td>${esc(ERRORS[e.code] ?? e.code)}</td><td class="r">${num(e.n)}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
+}
+
+/** "Ao vivo": minutes talked and what they cost (each second of a conversation is billed). */
+function liveKpi(o) {
+  const l = o.jobs.find((x) => x.job === 'live');
+  if (!l || !l.requests) return '';
+  const answered = l.requests - l.errors;
+  const minutes = l.ms_sum / 60_000;
+  return `<div class="kpi"><span>Ao vivo</span><div class="num">${minutes < 10 ? minutes.toFixed(1).replace('.', ',') : num(Math.round(minutes))} min</div><small>${num(answered)} ${unit('live', answered)} · ${usd(l.cost)} · ${answered ? secs(l.ms_sum / answered) : '—'} cada</small></div>`;
 }
 
 const ERRORS = { busy: 'Modelos ocupados até o fim da espera', budget: 'Teto de gasto atingido', refused: 'Pedido recusado pelo modelo', not_configured: 'Sem modelo configurado', gone: 'O app desistiu de esperar', internal: 'Erro interno' };
@@ -349,11 +362,15 @@ function jobCard(j, ji) {
     ${routes.length ? `<ol class="routes">${routes.map((r, i) => routeRow(r, i, routes.length)).join('')}</ol>` : `<p class="empty small">${ok ? 'Sem modelo próprio: usa os grátis.' : 'Nenhum modelo ainda.'}</p>`}
     <button class="add-row" data-act="route-new" data-job="${j.key}">${icon('plus')}<span>${routes.length ? 'Modelo reserva' : 'Escolher modelo'}</span></button>
     <details class="limits" data-key="job-${j.key}"><summary>Limites</summary><form class="form" data-form="job" data-key="${j.key}">
-      <label>Por aparelho, por minuto<input type="number" name="per_minute" min="0" value="${j.per_minute}"></label>
+      ${j.key === 'live' ? `<label>Conversas por aparelho, por minuto<input type="number" name="per_minute" min="0" value="${j.per_minute}"></label>
+      <label>Conversas por aparelho, por dia<input type="number" name="per_day" min="0" value="${j.per_day}"></label>
+      <label>Duração máxima de uma conversa (s) <small>o servidor encerra; cada segundo é cobrado</small><input type="number" name="wait_s" min="5" max="600" value="${j.wait_s}"></label>
+      <input type="hidden" name="max_body_kb" value="${j.max_body_kb}"><input type="hidden" name="max_output_tokens" value="${j.max_output_tokens}">`
+      : `<label>Por aparelho, por minuto<input type="number" name="per_minute" min="0" value="${j.per_minute}"></label>
       <label>Por aparelho, por dia<input type="number" name="per_day" min="0" value="${j.per_day}"></label>
       <label>Espera máxima na fila (s)<input type="number" name="wait_s" min="5" max="600" value="${j.wait_s}"></label>
       <label>Tamanho máximo do pedido (KB)<input type="number" name="max_body_kb" min="16" value="${j.max_body_kb}"></label>
-      <label>Tokens máximos de resposta<input type="number" name="max_output_tokens" min="16" value="${j.max_output_tokens}"></label>
+      <label>Tokens máximos de resposta<input type="number" name="max_output_tokens" min="16" value="${j.max_output_tokens}"></label>`}
       <input type="hidden" name="free_fallback" value="${j.free_fallback ? 1 : ''}">
       <label class="check"><input type="checkbox" name="enabled" ${j.enabled ? 'checked' : ''}>Ligado</label>
     </form></details></section>`;
@@ -365,6 +382,7 @@ function routeRow(r, i, n) {
   const test = state.tests[r.id];
   const status = !r.enabled ? '<span class="pill">Desligado</span>'
     : live?.cooling_ms ? `<span class="pill warn" title="${esc(live.last_error)}">Em pausa ${Math.ceil(live.cooling_ms / 1000)} s</span>`
+    : r.sessions ? `<span class="pill good live">${r.sessions} ${r.sessions === 1 ? 'conversa' : 'conversas'} agora</span>`
     : live?.in_flight ? `<span class="pill good live">${live.in_flight} agora</span>` : '';
   const price = (r.price_in || r.price_out ? ` · ${usd(r.price_in, 2)} → ${usd(r.price_out, 2)} por milhão` : '')
     + (r.price_minute ? ` · ${usd(r.price_minute, 4)} por minuto` : '');
@@ -422,7 +440,7 @@ async function routeDialog(job, route) {
     toast('Primeiro, conecte uma API em Inteligência');
     return go('inteligencia');
   }
-  const r = route ?? { job, provider_id: 0, model: '', enabled: 1, max_concurrency: 32, rpm: 0, price_in: 0, price_out: 0, price_cached: 0, price_minute: 0, timeout_s: 90, extra: '{}' };
+  const r = route ?? { job, provider_id: 0, model: '', enabled: 1, max_concurrency: job === 'live' ? 8 : 32, rpm: 0, price_in: 0, price_out: 0, price_cached: 0, price_minute: job === 'live' ? 0.05 : 0, timeout_s: 90, extra: '{}' };
   const j = c.jobs.find((x) => x.key === r.job);
   const label = j?.label ?? r.job;
   const needWord = r.job === 'hear' ? 'áudio' : r.job === 'see' ? 'imagens' : '';
@@ -435,9 +453,10 @@ async function routeDialog(job, route) {
       <div class="options" data-options></div>
       <small class="faint" data-note></small>
       <input type="hidden" name="provider_id" value="${r.provider_id || ''}"><input type="hidden" name="model" value="${esc(r.model)}"></div>
-    <label>Entrada <small>US$ por milhão de tokens</small><input type="number" name="price_in" min="0" step="any" value="${r.price_in}"></label>
+    ${r.job === 'live' ? `<label>Por minuto de conversa <small>US$ · GPT-Live cobra cada segundo aberto, silêncio também</small><input type="number" name="price_minute" min="0" step="any" value="${r.price_minute ?? 0}"></label>
+    <input type="hidden" name="price_in" value="0"><input type="hidden" name="price_out" value="0"><input type="hidden" name="price_cached" value="0">` : `<label>Entrada <small>US$ por milhão de tokens</small><input type="number" name="price_in" min="0" step="any" value="${r.price_in}"></label>
     <label>Saída <small>US$ por milhão de tokens</small><input type="number" name="price_out" min="0" step="any" value="${r.price_out}"></label>
-    <label>Entrada em cache <small>US$ por milhão · 0 = o de entrada</small><input type="number" name="price_cached" min="0" step="any" value="${r.price_cached ?? 0}"></label>
+    <label>Entrada em cache <small>US$ por milhão · 0 = o de entrada</small><input type="number" name="price_cached" min="0" step="any" value="${r.price_cached ?? 0}"></label>`}
     ${r.job === 'hear' ? `<label>Por minuto de áudio <small>US$ · só quem cobra por minuto (whisper)</small><input type="number" name="price_minute" min="0" step="any" value="${r.price_minute ?? 0}"></label>` : ''}
     <small class="faint wide" data-price-note>${r.price_in || r.price_out ? 'É com esse preço que o teto faz a conta (quando a API não diz o custo de cada pedido).' : ''}</small>
     <details class="limits wide"><summary>Avançado</summary><div class="form">
@@ -738,6 +757,8 @@ function aparelhos() {
 // A typical request of each sense, in tokens (in, out), while there is no real one to go by: what a phone's daily
 // ceiling is measured in. Thinking: ~3 thousand of instructions plus what she has (tasks, the day, the last things).
 const TYPICAL = { think: [6000, 700], see: [2500, 600], hear: [1000, 100] };
+/** A voice command, from the "Oi" to the hang-up: about this many seconds. */
+const LIVE_TYPICAL_S = 15;
 /** Answered requests of a job in the last days enough to go by their real average cost. */
 const REAL_FROM = 20;
 const brl = (v) => `R$ ${(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -755,7 +776,7 @@ function budgetResult(c) {
     const seen = c.typical?.[j.key];
     const real = seen && seen.answered >= REAL_FROM;
     const [tin, tout] = TYPICAL[j.key] ?? [2000, 500];
-    const each = real ? seen.cost / seen.answered : (tin * r.price_in + tout * r.price_out) / 1e6;
+    const each = real ? seen.cost / seen.answered : j.key === 'live' ? (LIVE_TYPICAL_S / 60) * (r.price_minute || 0) : (tin * r.price_in + tout * r.price_out) / 1e6;
     const how = real ? `média de ${num(seen.answered)} nos últimos 7 dias` : 'estimativa';
     const what = !each ? `<span class="faint">${real ? 'de graça nos últimos 7 dias' : 'sem preço no modelo'}</span>`
       : s.device_day_usd ? `≈ <b>${num(Math.floor(s.device_day_usd / each))}</b> por dia <span class="faint">(${usd(each, 5)} cada, ${how})</span>` : `${usd(each, 5)} cada <span class="faint">(${how})</span>`;

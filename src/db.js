@@ -223,6 +223,10 @@ function seed(db) {
     const ins = db.prepare('INSERT INTO jobs(key,label,accepts,max_body_kb,max_output_tokens,per_minute,per_day,wait_s) VALUES(?,?,?,?,?,?,?,?)');
     for (const j of JOBS) ins.run(...j);
   }
+  // "Ao vivo" (GPT-Live, src/live.js) came later: a job of its own on every server. Its numbers mean: sessions
+  // per minute and per day for one phone, and wait_s the longest a session may last (each second is billed).
+  db.prepare(`INSERT OR IGNORE INTO jobs(key,label,accepts,max_body_kb,max_output_tokens,per_minute,per_day,wait_s,free_fallback)
+    VALUES('live','Ao vivo','audio',64,16,6,120,150,0)`).run();
   if (!db.prepare('SELECT COUNT(*) n FROM providers').get().n) {
     db.prepare('INSERT INTO providers(id,name,base_url,key_env,headers,extra) VALUES(1,?,?,?,?,?)').run(
       'OpenRouter',
